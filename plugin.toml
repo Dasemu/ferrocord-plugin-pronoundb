@@ -1,0 +1,31 @@
+id = "pronoundb"
+name = "PronounDB"
+version = "1.0.0"
+author = "Dasemu"
+description = "Shows people's pronouns from PronounDB under their messages."
+api_version = 1
+permissions = ["read_messages", "decorations", "storage", "network"]
+network_hosts = ["pronoundb.org"]
+events = ["message_create", "history"]
+
+[[settings]]
+key = "enabled"
+type = "bool"
+label = "Enabled"
+description = "Look up and show pronouns. Turn off to stop all requests."
+default = true
+
+[[settings]]
+key = "format"
+type = "choice"
+label = "Format"
+description = "How the pronouns are written."
+choices = ["lowercase", "capitalized"]
+default = "lowercase"
+
+[[settings]]
+key = "show_own"
+type = "bool"
+label = "Show for my own messages"
+description = "Also show your own pronouns under the messages you send."
+default = true
