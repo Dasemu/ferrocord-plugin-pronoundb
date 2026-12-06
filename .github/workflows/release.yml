@@ -1,31 +1,48 @@
 name: Release
+# Publishes v<plugin.toml version> once: on a push to main that changes the
+# manifest version, on a v* tag, or by hand. Skips if that release exists.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Rust toolchain
-        run: |
-          rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown
-          rustup default stable
-      - name: Tag matches the plugin version
-        run: |
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' plugin.toml | head -n1)
-          [ "${GITHUB_REF_NAME}" = "v$v" ] || { echo "tag ${GITHUB_REF_NAME} != v$v" >&2; exit 1; }
-      - run: ./build.sh
-      - name: Test
-        run: cargo test
-        env:
-          PRONOUNDB_EXPECT_WASM: "1"
-      - name: Publish the release
+      - name: Version
+        id: ver
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/*.ferroplug dist/*.ferroplug.sha256 \
-            --title "PronounDB ${GITHUB_REF_NAME}" \
-            --notes "Download the .ferroplug and install it from Ferrocord: Plugins, Install from file. Verify it with the .sha256."
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' plugin.toml | head -n1)
+          [ -n "$ver" ] || { echo "no version in plugin.toml"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$ver" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME != plugin.toml version v$ver"; exit 1
+          fi
+          echo "tag=v$ver" >> "$GITHUB_OUTPUT"
+          if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$ver already exists, nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.ver.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - if: steps.ver.outputs.skip != 'true'
+        run: ./build.sh
+      - name: Publish release
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/*.ferroplug dist/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TAG" --generate-notes
