@@ -1,0 +1,31 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal -t wasm32-unknown-unknown
+          rustup default stable
+      - name: Tag matches the plugin version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' plugin.toml | head -n1)
+          [ "${GITHUB_REF_NAME}" = "v$v" ] || { echo "tag ${GITHUB_REF_NAME} != v$v" >&2; exit 1; }
+      - run: ./build.sh
+      - name: Test
+        run: cargo test
+        env:
+          PRONOUNDB_EXPECT_WASM: "1"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.ferroplug dist/*.ferroplug.sha256 \
+            --title "PronounDB ${GITHUB_REF_NAME}" \
+            --notes "Download the .ferroplug and install it from Ferrocord: Plugins, Install from file. Verify it with the .sha256."
