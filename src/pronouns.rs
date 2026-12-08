@@ -96,22 +96,68 @@ impl Style {
     }
 }
 
-fn special_text(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "any" => "any pronouns",
-        "ask" => "ask me my pronouns",
-        "avoid" => "avoid pronouns, use my name",
-        "other" => "other pronouns",
+/// The language of the texts the plugin writes (the app's UI language).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Lang {
+    #[default]
+    En,
+    Es,
+}
+
+impl Lang {
+    /// From `LoadInfo.locale`; anything but Spanish (or empty) is English.
+    pub fn parse(locale: &str) -> Self {
+        if locale.eq_ignore_ascii_case("es") || locale.to_ascii_lowercase().starts_with("es-") {
+            Self::Es
+        } else {
+            Self::En
+        }
+    }
+
+    /// Tooltip of every badge.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::En => "Pronouns from PronounDB",
+            Self::Es => "Pronombres de PronounDB",
+        }
+    }
+}
+
+fn special_text(id: &str, lang: Lang) -> Option<&'static str> {
+    Some(match (id, lang) {
+        ("any", Lang::En) => "any pronouns",
+        ("ask", Lang::En) => "ask me my pronouns",
+        ("avoid", Lang::En) => "avoid pronouns, use my name",
+        ("other", Lang::En) => "other pronouns",
+        ("any", Lang::Es) => "cualquier pronombre",
+        ("ask", Lang::Es) => "pregúntame mis pronombres",
+        ("avoid", Lang::Es) => "evita pronombres, usa mi nombre",
+        ("other", Lang::Es) => "otros pronombres",
         _ => return None,
     })
 }
 
-fn pair(id: &str) -> &'static str {
-    match id {
-        "he" => "he/him",
-        "she" => "she/her",
-        "they" => "they/them",
+/// A lone standard id (`he` -> `he/him`).
+fn pair(id: &str, lang: Lang) -> &'static str {
+    match (id, lang) {
+        ("he", Lang::En) => "he/him",
+        ("she", Lang::En) => "she/her",
+        ("they", Lang::En) => "they/them",
+        ("he", Lang::Es) => "él",
+        ("she", Lang::Es) => "ella",
+        ("they", Lang::Es) => "elle",
+        // Spanish has no counterpart of "it/its" for people: kept as is.
         _ => "it/its",
+    }
+}
+
+/// One id inside a list (`he/they`).
+fn short(id: &str, lang: Lang) -> &str {
+    match (id, lang) {
+        ("he", Lang::Es) => "él",
+        ("she", Lang::Es) => "ella",
+        ("they", Lang::Es) => "elle",
+        _ => id,
     }
 }
 
@@ -126,16 +172,17 @@ fn upper_first(s: &str) -> String {
 /// The text for canonical `raw` pronouns (see [`parse_response`]).
 ///
 /// - one standard id gives the full pair (`he/him`, `she/her`, `they/them`,
-///   `it/its`); several give the short list (`he/they`);
+///   `it/its`); several give the short list (`he/they`). In Spanish the
+///   common ids become `él`, `ella` and `elle` (`it` stays `it/its`);
 /// - a special id (`any`, `ask`, `avoid`, `other`) is a statement about the
 ///   pronouns themselves, so it wins over any listed ones and is shown as
 ///   words ("ask me my pronouns").
 ///
 /// The result is at most [`MAX_TEXT_CHARS`] characters, `None` when `raw`
 /// holds nothing usable.
-pub fn format(raw: &str, style: Style) -> Option<String> {
+pub fn format(raw: &str, style: Style, lang: Lang) -> Option<String> {
     let ids: Vec<&str> = raw.split(',').filter(|s| !s.is_empty()).collect();
-    let text = if let Some(t) = ids.iter().find_map(|id| special_text(id)) {
+    let text = if let Some(t) = ids.iter().find_map(|id| special_text(id, lang)) {
         match style {
             Style::Lowercase => t.to_owned(),
             Style::Capitalized => upper_first(t),
@@ -148,8 +195,12 @@ pub fn format(raw: &str, style: Style) -> Option<String> {
             .collect();
         let joined = match std_ids.as_slice() {
             [] => return None,
-            [one] => pair(one).to_owned(),
-            many => many.join("/"),
+            [one] => pair(one, lang).to_owned(),
+            many => many
+                .iter()
+                .map(|id| short(id, lang))
+                .collect::<Vec<_>>()
+                .join("/"),
         };
         match style {
             Style::Lowercase => joined,
@@ -230,7 +281,7 @@ mod tests {
 
     #[test]
     fn formats_standard_sets() {
-        let lo = |s| format(s, Style::Lowercase).unwrap();
+        let lo = |s| format(s, Style::Lowercase, Lang::En).unwrap();
         assert_eq!(lo("he"), "he/him");
         assert_eq!(lo("she"), "she/her");
         assert_eq!(lo("they"), "they/them");
@@ -241,7 +292,7 @@ mod tests {
 
     #[test]
     fn formats_special_values() {
-        let lo = |s| format(s, Style::Lowercase).unwrap();
+        let lo = |s| format(s, Style::Lowercase, Lang::En).unwrap();
         assert_eq!(lo("any"), "any pronouns");
         assert_eq!(lo("ask"), "ask me my pronouns");
         assert_eq!(lo("avoid"), "avoid pronouns, use my name");
@@ -252,7 +303,7 @@ mod tests {
 
     #[test]
     fn capitalized_style() {
-        let up = |s| format(s, Style::Capitalized).unwrap();
+        let up = |s| format(s, Style::Capitalized, Lang::En).unwrap();
         assert_eq!(up("he"), "He/Him");
         assert_eq!(up("he,they"), "He/They");
         assert_eq!(up("any"), "Any pronouns");
@@ -260,9 +311,36 @@ mod tests {
     }
 
     #[test]
+    fn spanish_texts() {
+        let es = |s, st| format(s, st, Lang::Es).unwrap();
+        assert_eq!(es("he", Style::Lowercase), "él");
+        assert_eq!(es("she", Style::Lowercase), "ella");
+        assert_eq!(es("they", Style::Capitalized), "Elle");
+        assert_eq!(es("he,they", Style::Lowercase), "él/elle");
+        assert_eq!(es("he,they", Style::Capitalized), "Él/Elle");
+        assert_eq!(es("it", Style::Lowercase), "it/its");
+        assert_eq!(es("he,it", Style::Lowercase), "él/it");
+        assert_eq!(es("ask", Style::Lowercase), "pregúntame mis pronombres");
+        assert_eq!(es("any", Style::Capitalized), "Cualquier pronombre");
+        assert_eq!(
+            es("he,avoid", Style::Lowercase),
+            "evita pronombres, usa mi nombre"
+        );
+    }
+
+    #[test]
+    fn lang_parse() {
+        assert_eq!(Lang::parse("es"), Lang::Es);
+        assert_eq!(Lang::parse("es-MX"), Lang::Es);
+        assert_eq!(Lang::parse("en"), Lang::En);
+        assert_eq!(Lang::parse(""), Lang::En);
+        assert_eq!(Lang::parse("fr"), Lang::En);
+    }
+
+    #[test]
     fn nothing_usable_formats_to_none() {
-        assert_eq!(format("", Style::Lowercase), None);
-        assert_eq!(format("xe", Style::Lowercase), None);
+        assert_eq!(format("", Style::Lowercase, Lang::En), None);
+        assert_eq!(format("xe", Style::Lowercase, Lang::En), None);
     }
 
     #[test]

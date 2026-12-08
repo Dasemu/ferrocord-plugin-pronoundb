@@ -1,12 +1,12 @@
 id = "pronoundb"
 name = "PronounDB"
-version = "1.0.0"
+version = "1.1.0"
 author = "Dasemu"
 description = "Shows people's pronouns from PronounDB under their messages."
 api_version = 1
 permissions = ["read_messages", "decorations", "storage", "network"]
 network_hosts = ["pronoundb.org"]
-events = ["message_create", "history"]
+events = ["message_create", "message_update", "history"]
 
 [[settings]]
 key = "enabled"

@@ -20,10 +20,8 @@ pub mod cache;
 pub mod pronouns;
 
 use cache::{Cache, Entry, KV_KEY, Lookup, Queue};
-use pronouns::Style;
+use pronouns::{Lang, Style};
 
-/// Tooltip of every badge.
-const TOOLTIP: &str = "Pronouns from PronounDB";
 /// Messages remembered so their badge can be refreshed (settings change)
 /// and so a lookup answer can decorate them. Stays under the host's 256
 /// calls per hook.
@@ -87,6 +85,7 @@ struct InFlight {
 
 pub struct PronounDb {
     opts: Opts,
+    lang: Lang,
     cache: Cache,
     queue: Queue,
     in_flight: Option<InFlight>,
@@ -102,6 +101,7 @@ impl Default for PronounDb {
     fn default() -> Self {
         Self {
             opts: Opts::default(),
+            lang: Lang::default(),
             cache: Cache::default(),
             queue: Queue::default(),
             in_flight: None,
@@ -113,11 +113,11 @@ impl Default for PronounDb {
     }
 }
 
-fn badge(text: String) -> Decoration {
+fn badge(text: String, lang: Lang) -> Decoration {
     Decoration {
         kind: DecorationKind::Badge,
         text,
-        tooltip: Some(TOOLTIP.into()),
+        tooltip: Some(lang.tooltip().into()),
     }
 }
 
@@ -128,8 +128,8 @@ impl PronounDb {
 
     fn decorate(&self, message: u64, raw: Option<&str>) {
         let deco: Vec<Decoration> = raw
-            .and_then(|r| pronouns::format(r, self.opts.style))
-            .map(badge)
+            .and_then(|r| pronouns::format(r, self.opts.style, self.lang))
+            .map(|t| badge(t, self.lang))
             .into_iter()
             .collect();
         let _ = host::decorate(message, deco);
@@ -261,6 +261,7 @@ impl PronounDb {
 
 impl Plugin for PronounDb {
     fn load(&mut self, info: LoadInfo) {
+        self.lang = Lang::parse(&info.locale);
         self.opts = Opts::from_map(&info.settings);
         if let Ok(Some(bytes)) = host::kv_get(KV_KEY)
             && let Ok(rows) = abi::decode::<Vec<(u64, u64, String)>>(&bytes)
@@ -273,6 +274,20 @@ impl Plugin for PronounDb {
         match event {
             Event::MessageCreate { message } => self.handle_messages(&[message]),
             Event::History { messages, .. } => self.handle_messages(&messages),
+            // An edit: re-badge by the author the host now reports (absent
+            // when the app did not have the message loaded: nothing to do,
+            // the badge from the original message is still there).
+            Event::MessageUpdate {
+                id,
+                author_id: Some(author_id),
+                mine,
+                ..
+            } => self.handle_messages(&[MessageInfo {
+                id,
+                author_id,
+                mine,
+                ..Default::default()
+            }]),
             _ => {}
         }
     }
@@ -450,7 +465,10 @@ mod tests {
         assert_eq!(d[0].message_id, 1);
         assert_eq!(d[0].decorations[0].text, "he/they");
         assert_eq!(d[0].decorations[0].kind, DecorationKind::Badge);
-        assert_eq!(d[0].decorations[0].tooltip.as_deref(), Some(TOOLTIP));
+        assert_eq!(
+            d[0].decorations[0].tooltip.as_deref(),
+            Some(Lang::En.tooltip())
+        );
         // A later message by the same author is decorated at once, no request.
         p.on_event(Event::MessageCreate {
             message: msg(3, 10, false),
@@ -562,6 +580,72 @@ mod tests {
         let d = decorations(testing::take_calls());
         assert_eq!(d.len(), 1);
         assert!(d[0].decorations.is_empty());
+    }
+
+    #[test]
+    fn edit_rebadges_by_the_reported_author() {
+        let mut p = plugin();
+        p.cache.insert(
+            10,
+            Entry {
+                at: 1_000_000,
+                sets: Some("she".into()),
+            },
+        );
+        let update = |author_id, mine| Event::MessageUpdate {
+            id: 5,
+            channel_id: 1,
+            content: Some("edited".into()),
+            old_content: None,
+            author_id,
+            author_name: None,
+            guild_id: None,
+            mine,
+        };
+        testing::take_calls();
+        p.on_event(update(Some(10), false));
+        let d = decorations(testing::take_calls());
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].message_id, 5);
+        assert_eq!(d[0].decorations[0].text, "she/her");
+        // Unknown author (message not loaded): nothing happens.
+        p.on_event(update(None, false));
+        assert!(testing::take_calls().is_empty());
+        // Own edit follows the "show for my own messages" setting.
+        p.opts.show_own = false;
+        p.on_event(update(Some(10), true));
+        assert!(testing::take_calls().is_empty());
+        // An edit of a message of an unknown author queues a lookup.
+        p.opts.show_own = true;
+        testing::reply(Ok(abi::encode(&4u64).unwrap()));
+        p.on_event(update(Some(77), false));
+        assert_eq!(fetches().len(), 1);
+    }
+
+    #[test]
+    fn spanish_locale_localises_badge_and_tooltip() {
+        let mut p = plugin();
+        p.load(LoadInfo {
+            locale: "es".into(),
+            ..Default::default()
+        });
+        p.cache.insert(
+            10,
+            Entry {
+                at: 1_000_000,
+                sets: Some("he,they".into()),
+            },
+        );
+        testing::take_calls();
+        p.on_event(Event::MessageCreate {
+            message: msg(1, 10, false),
+        });
+        let d = decorations(testing::take_calls());
+        assert_eq!(d[0].decorations[0].text, "él/elle");
+        assert_eq!(
+            d[0].decorations[0].tooltip.as_deref(),
+            Some("Pronombres de PronounDB")
+        );
     }
 
     #[test]

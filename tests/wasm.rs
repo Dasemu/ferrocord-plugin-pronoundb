@@ -155,6 +155,8 @@ fn wasm_loads_and_runs_under_the_host_limits() {
         api_version: 1,
         plugin_id: "pronoundb".into(),
         settings: Default::default(),
+        locale: "en".into(),
+        self_user_id: None,
     })
     .unwrap();
     p.run(abi::hook::LOAD, &load, EVENT_FUEL);
@@ -261,6 +263,13 @@ fn manifest_uses_only_keys_ferrocord_accepts() {
         perms,
         ["read_messages", "decorations", "storage", "network"]
     );
+    let events: Vec<_> = v["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e.as_str().unwrap())
+        .collect();
+    assert_eq!(events, ["message_create", "message_update", "history"]);
     assert_eq!(v["network_hosts"].as_array().unwrap().len(), 1);
     assert_eq!(v["network_hosts"][0].as_str(), Some("pronoundb.org"));
     // The version of the crate and of the manifest agree.
