@@ -8,6 +8,9 @@ Each author's message gets a small badge such as `he/they`, `she/her` or
 `ask me my pronouns`; hovering it says "Pronouns from PronounDB". Authors with no
 PronounDB entry get no badge.
 
+Requires **Ferrocord 0.23.0 or newer**. The texts follow the app language
+(English or Spanish).
+
 ## How it works
 
 - When a message arrives, or a channel's history loads, the plugin looks up the
@@ -16,12 +19,17 @@ PronounDB entry get no badge.
   ids per request; the rest follows in the next request). One request is in flight
   at a time.
 - When the answer arrives, the waiting messages are decorated, including messages
-  that were already on screen.
+  that were already on screen. Edited messages are badged again from the edit event.
 - Answers are cached in the plugin's private storage: pronouns for 24 hours, "no
   pronouns" for 6 hours (so they are not asked again on every message), at most 600
   users. An expired entry is still shown while it is refreshed.
 - If a request fails, those users are not asked again for a minute (five minutes
   after HTTP 429). There are no timers: the next message retries.
+
+Badges are not persisted by the host (`decorate_persistent`): the cache above already
+makes a restart cheap (history decorates from it with no request while entries are
+fresh), and a persisted badge would keep showing old pronouns or an old format on
+messages the plugin is not asked about again.
 
 Only Discord user ids go to PronounDB (as you would see on any page of the site).
 Message text, names and channels never leave the app.
@@ -37,6 +45,10 @@ Message text, names and channels never leave the app.
 | `avoid` | `avoid pronouns, use my name` |
 | `other` | `other pronouns` |
 
+In Spanish `he`, `she` and `they` are written `él`, `ella` and `elle` (`él/elle` in
+a list), `it` stays `it/its`, and the special values read `cualquier pronombre`,
+`pregúntame mis pronombres`, `evita pronombres, usa mi nombre` and `otros pronombres`.
+
 A special value wins over listed pronouns. Only the `en` pronoun set is used when
 there is one, otherwise the first locale that has any.
 
@@ -44,7 +56,7 @@ there is one, otherwise the first locale that has any.
 
 | Permission | Why |
 |---|---|
-| `read_messages` | to see who wrote a message (`message_create` and `history` events) |
+| `read_messages` | to see who wrote a message (`message_create`, `message_update` and `history` events) |
 | `decorations` | to show the badge |
 | `storage` | to keep the cache between sessions |
 | `network` | to ask PronounDB; the only host is `pronoundb.org` |

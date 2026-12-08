@@ -22,7 +22,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "ferrocord-plugin-pronoundb"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ferrocord-plugin-sdk",
  "serde",
@@ -34,7 +34,7 @@ dependencies = [
 [[package]]
 name = "ferrocord-plugin-sdk"
 version = "0.1.0"
-source = "git+https://github.com/FerroApps/Ferrocord?branch=development#9c9713f7fff5ab0c6938b37709b06a92def3542b"
+source = "git+https://github.com/FerroApps/Ferrocord?branch=development#6715ae2dd2e6af7d8053e8111ef88e8d89b1a015"
 dependencies = [
  "rmp-serde",
  "serde",
