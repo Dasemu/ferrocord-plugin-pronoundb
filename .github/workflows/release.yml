@@ -1,48 +1,44 @@
 name: Release
-# Publishes v<plugin.toml version> once: on a push to main that changes the
-# manifest version, on a v* tag, or by hand. Skips if that release exists.
+
+# Every bump on main is tagged vX.Y.Z by version.yml; each tag builds the package and
+# publishes it as a release (GitHub Releases or Gitea Releases).
+
 on:
   push:
-    branches: [main]
     tags: ["v*"]
-  workflow_dispatch:
+
 permissions:
   contents: write
-concurrency:
-  group: release
-  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Version
-        id: ver
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
         run: |
-          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' plugin.toml | head -n1)
-          [ -n "$ver" ] || { echo "no version in plugin.toml"; exit 1; }
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$ver" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME != plugin.toml version v$ver"; exit 1
-          fi
-          echo "tag=v$ver" >> "$GITHUB_OUTPUT"
-          if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release v$ver already exists, nothing to do."
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.ver.outputs.skip != 'true'
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - if: steps.ver.outputs.skip != 'true'
-        run: ./build.sh
+          set -euo pipefail
+          # Cargo.toml carries the version; stamp the same one into the plugin manifest.
+          sed -i "0,/^version = \".*\"/s//version = \"${GITHUB_REF_NAME#v}\"/" plugin.toml
+          rustup target add wasm32-unknown-unknown
+          ./build.sh   # dist/<id>-<version>.ferroplug + .sha256
+
       - name: Publish release
-        if: steps.ver.outputs.skip != 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.ver.outputs.tag }}
+          TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" dist/*.ferroplug dist/*.sha256 \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "$TAG" --generate-notes
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [ "${GITEA_ACTIONS:-}" = true ]; then
+            api="$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY"
+            id=$(curl -fsS -X POST -H "Authorization: token $TOKEN" -H "Content-Type: application/json" \
+              "$api/releases" -d "{\"tag_name\":\"$tag\",\"name\":\"$tag\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+            for f in dist/*; do
+              [ -f "$f" ] || continue
+              curl -fsS -X POST -H "Authorization: token $TOKEN" \
+                -F "attachment=@$f" "$api/releases/$id/assets?name=$(basename "$f")" >/dev/null
+            done
+          else
+            GH_TOKEN=$TOKEN gh release create "$tag" --title "$tag" --generate-notes dist/*
+          fi
